@@ -1,8 +1,10 @@
 import { app, BrowserWindow, type Event } from 'electron'
+import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { installDesktopProtocol, registerDesktopScheme } from '../../src/main/desktop-protocol'
+import { desktopResourceUrl, installDesktopProtocol, registerDesktopScheme, SAFE_MODE_PAGE } from '../../src/main/desktop-protocol'
 import { DESKTOP_PROFILE } from '../../src/main/shell/safe-mode-page'
+import { startupRecoveryPageUrl, startupRecoveryViewModel } from '../../src/main/shell/startup-recovery'
 import { runStartupRecovery, type StartupRecoverySessionOptions } from '../../src/main/shell/startup-recovery-session'
 
 const root = process.env.DSH_RECOVERY_FIXTURE_ROOT
@@ -31,6 +33,7 @@ const watchdog = setTimeout(() => {
 
 app.whenReady().then(async () => {
   installDesktopProtocol(name => join(pageBuild, name))
+  await acceptRecoveryPagesWithoutCommunity()
   await acceptEarlyClick()
   await acceptDuplicateClick()
   await acceptLoadFailure()
@@ -43,6 +46,58 @@ app.whenReady().then(async () => {
   console.error(error)
   app.exit(1)
 })
+
+async function acceptRecoveryPagesWithoutCommunity(): Promise<void> {
+  const window = openWindow()
+  try {
+    for (const [locale, theme, width] of [['zh', 'light', 900], ['en', 'dark', 480]] as const) {
+      window.setContentSize(width, 680)
+      const recovery = startupRecoveryViewModel({ message: 'Fixture startup failure', plugins: [], launchDirectory: fixtureRoot, locale })
+      await window.loadURL(startupRecoveryPageUrl(recovery, locale, theme))
+      const recoveryActions: unknown = await window.webContents.executeJavaScript(`(() => {
+        const actions = []
+        window.dshRecovery = { action: (action) => actions.push(action) }
+        const primary = document.getElementById('primary')
+        if (primary.textContent !== ${JSON.stringify(recovery.primaryLabel)} || !primary.getClientRects().length) {
+          throw new Error('Repair Agent entry is missing')
+        }
+        document.getElementById('quit').click()
+        primary.click()
+        return actions
+      })()`)
+      await assertNoCommunityFooter(window, locale, theme)
+      assert.deepEqual(recoveryActions, ['quit', 'agent'])
+
+      const safeMode = { locale, plugins: ['example-plugin'], applyLabel: locale === 'zh' ? '停用所选插件' : 'Disable selected plugins' }
+      await window.loadURL(desktopResourceUrl(SAFE_MODE_PAGE, { state: JSON.stringify(safeMode), theme }))
+      const safeModeActions: unknown = await window.webContents.executeJavaScript(`(() => {
+        const actions = []
+        window.dshSafeMode = { action: (action, selection) => actions.push([action, selection]) }
+        const apply = document.getElementById('apply')
+        if (!apply.disabled || !apply.getClientRects().length) throw new Error('Plugin apply must start disabled')
+        document.querySelector('#items input[type="checkbox"]').click()
+        if (apply.disabled) throw new Error('Plugin selection did not enable apply')
+        apply.click()
+        document.getElementById('quit').click()
+        return actions
+      })()`)
+      await assertNoCommunityFooter(window, locale, theme)
+      assert.deepEqual(safeModeActions, [['apply', { plugins: ['example-plugin'], issues: [] }], ['quit', {}]])
+    }
+  } finally {
+    destroy(window)
+  }
+  console.log('PASS recovery-pages-without-community')
+}
+
+async function assertNoCommunityFooter(window: BrowserWindow, locale: string, theme: string): Promise<void> {
+  const page: unknown = await window.webContents.executeJavaScript(`({
+    lang: document.documentElement.lang,
+    theme: document.documentElement.dataset.theme,
+    hasCommunity: Boolean(document.querySelector('footer, #community-wechat, #wechat-popover, a[href*="discord.gg"]'))
+  })`)
+  assert.deepEqual(page, { lang: locale === 'zh' ? 'zh-CN' : 'en', theme, hasCommunity: false })
+}
 
 async function acceptEarlyClick(): Promise<void> {
   const home = join(fixtureRoot, 'known-plugin')
