@@ -6,7 +6,7 @@ const flatten = node => !node || typeof node !== 'object' ? [] : Array.isArray(n
   ? node.flatMap(flatten) : [node, ...flatten(node.props?.children)]
 const evaluate = node => typeof node.type === 'function' ? node.type(node.props) : node
 
-async function sidebar({ collapsed = false, panels = [], unpinned = [], contribution, hideSidebarManagement = false } = {}) {
+async function sidebar({ collapsed = false, panels = [], unpinned = [], contribution, hideSidebarManagement = false, windowsTitlebar = false, wordmark, badge } = {}) {
   let plugin
   let registration
   let Root
@@ -27,7 +27,7 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
   const sandbox = { window: { dshDesktop: { hideSidebarManagement }, __ModuleLoader__: { load({ factory }) { plugin = factory(id => dependencies[id]) } } } }
   // Capture the public slot registration from the installed factory.
   vm.runInNewContext(await readFile(new URL('../node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js', import.meta.url), 'utf8'), sandbox)
-  sandbox.document = { documentElement: { hasAttribute: () => false } }
+  sandbox.document = { documentElement: { hasAttribute: name => name === 'data-windows-titlebar' && windowsTitlebar } }
   const startSession = vi.fn()
   const selectPanel = vi.fn()
   const toggleSidebar = vi.fn()
@@ -41,6 +41,7 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
     }
   })
   expect(registration.children['sidebar.primaryNavigation']).toEqual({ kind: 'single', scope: 'root' })
+  expect(registration.children['sidebar.brand.badge']).toEqual({ kind: 'single', scope: 'root' })
   const { hooks: _hooks, ...injected } = registration.inject()
   const props = {
     ...injected, collapsed, width: 240, drawer: false,
@@ -51,6 +52,8 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
     renderSlot(name, owner, options) {
       calls.push({ name, owner, options })
       if (name === 'sidebar.primaryNavigation') return contribution ? contribution(owner) : options.fallback
+      if (name === 'sidebar.brand.name' && wordmark) return jsx('span', { children: wordmark })
+      if (name === 'sidebar.brand.badge') return badge ? jsx('span', { children: badge }) : null
       return { type: 'slot', props: { name, owner, options } }
     }
   }
@@ -59,6 +62,41 @@ async function sidebar({ collapsed = false, panels = [], unpinned = [], contribu
 
 const panels = [{ id: 'plugins', label: 'Plugins', order: 0 }, { id: 'schedules', label: 'Schedules', order: 1 }, { id: 'custom', label: 'Custom', order: 2 }]
 const panelsWithMarket = [panels[0], { id: 'dsh-market', label: 'Plugin Market', order: 1 }, ...panels.slice(1)]
+
+describe('sidebar wordmark in the caption layout', () => {
+  it('renders the configured name once before New Session and leaves the caption toggle usable', async () => {
+    const wordmark = '匠宝 · 一个较长的品牌字标'
+    const badge = '衡变设计部'
+    const shell = await sidebar({ windowsTitlebar: true, wordmark, badge })
+    const nodes = flatten(shell.render())
+    const wordmarks = nodes.filter(node => node.props['data-dsh-sidebar-wordmark'] === '')
+    expect(wordmarks).toHaveLength(1)
+    const [name, label] = wordmarks[0].props.children
+    expect(name.props.children.props.children).toBe(wordmark)
+    expect(label.props.children).toBe(badge)
+    expect(nodes.indexOf(wordmarks[0])).toBeLessThan(nodes.findIndex(node => node.props['data-dsh-sidebar-new-session'] === ''))
+    expect(shell.calls.filter(call => call.name === 'sidebar.brand.name')).toHaveLength(1)
+    expect(shell.calls.filter(call => call.name === 'sidebar.brand.badge')).toHaveLength(1)
+    const toggles = nodes.filter(node => node.props['data-sidebar-toggle'] === true)
+    expect(toggles).toHaveLength(1)
+    toggles[0].props.onClick()
+    expect(shell.toggleSidebar).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the name row usable without a badge contribution', async () => {
+    const shell = await sidebar({ windowsTitlebar: true, wordmark: '匠宝' })
+    const row = flatten(shell.render()).find(node => 'data-dsh-sidebar-wordmark' in node.props)
+    expect(row.props.children[0].props.children.props.children).toBe('匠宝')
+    expect(row.props.children[1]).toBeNull()
+  })
+
+  it('mounts no brand contributions when the caption sidebar is collapsed', async () => {
+    const shell = await sidebar({ windowsTitlebar: true, collapsed: true })
+    expect(flatten(shell.render()).some(node => 'data-dsh-sidebar-wordmark' in node.props)).toBe(false)
+    expect(shell.calls.some(call => call.name === 'sidebar.brand.name')).toBe(false)
+    expect(shell.calls.some(call => call.name === 'sidebar.brand.badge')).toBe(false)
+  })
+})
 
 describe('sidebar primary navigation public slot', () => {
   it.each([false, true])('opens Plugins while keeping Plugin Market hidden in the Windows release (collapsed=%s)', async collapsed => {

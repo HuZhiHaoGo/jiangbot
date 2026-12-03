@@ -111,6 +111,7 @@ describe('DSH Desktop client slot occupants', () => {
       'sidebar.brand.mark',
       'sidebar.brand.name',
       'conversation.hero.brand.mark',
+      'sidebar.brand.badge',
       'sidebar.right.tab.document.unpreviewable',
       'sidebar.workspaces.session.menu.item',
       'sidebar.workspaces.session.menu.item',
@@ -196,5 +197,88 @@ describe('DSH Desktop client slot occupants', () => {
     expect(content).toContain('示例工作台')
     expect(content).toContain('dshSafeBrandMark')
     expect(content).not.toContain('dshSafeBrandBadge')
+  })
+
+  it('refreshes the text badge from dsh-brand and cancels requests when the sidebar closes', async () => {
+    const source = await readFile(path.join(projectRoot, 'packages/dsh-desktop-client-ui/client.js'), 'utf8')
+    const fetchBrand = vi.fn<typeof fetch>()
+    const warn = vi.fn()
+    let definition: { factory: (require: (id: string) => unknown) => { apply: (context: unknown) => void } } | undefined
+    vm.runInNewContext(source, {
+      AbortController,
+      console: { warn },
+      fetch: fetchBrand,
+      window: {
+        __DSH_BRAND__: { badge: ' 衡变设计部 ' },
+        __ModuleLoader__: { load: (module: typeof definition) => { definition = module } }
+      }
+    })
+
+    let badge: string | undefined
+    let close: (() => void) | undefined
+    let brandChanged: (() => void) | undefined
+    const unsubscribe = vi.fn()
+    const react = {
+      createElement: (type: string, props: object, child: string) => ({ type, props, child }),
+      useState: (initial: () => string) => [badge ??= initial(), (value: string) => { badge = value }],
+      useEffect: (effect: () => () => void) => { close ??= effect() }
+    }
+    const registrations: Registration[] = []
+    if (!definition) throw new Error('Expected the Desktop client definition')
+    definition.factory(id => id === 'react' ? react : {}).apply({
+      slots: {
+        inject: (_name: string, callback: () => unknown) => callback(),
+        register: (config: Registration['config'], component: Registration['component']) => {
+          registrations.push({ config, component })
+        },
+        subscribe: (name: string, callback: () => void) => {
+          expect(name).toBe('conversation.hero.brand.mark')
+          brandChanged = callback
+          return unsubscribe
+        }
+      },
+      locale: { bind: () => (key: string) => key },
+      effect: () => undefined
+    })
+    const seat = registrations.find(({ config }) => config.name === 'sidebar.brand.badge')
+    if (!seat) throw new Error('Expected the sidebar badge registration')
+    const props = seat.config.inject?.() ?? {}
+    const render = () => seat.component(props)
+
+    let finishFirstRequest: (response: Response) => void = () => { throw new Error('First request was not started') }
+    fetchBrand.mockImplementationOnce(() => new Promise(resolve => { finishFirstRequest = resolve }))
+    expect(render()).toMatchObject({ type: 'span', props: { 'data-dsh-sidebar-brand-badge': '', title: '衡变设计部' }, child: '衡变设计部' })
+    expect(fetchBrand.mock.calls[0]?.[0]).toBe('/api/dsh-brand/config')
+    const originalSignal = fetchBrand.mock.calls[0]?.[1]?.signal
+    const json = (value: unknown) => new Response(JSON.stringify({ badge: value }))
+
+    fetchBrand.mockResolvedValueOnce(json('新徽标'))
+    brandChanged?.()
+    expect(originalSignal?.aborted).toBe(true)
+    finishFirstRequest(json('旧徽标'))
+    await vi.waitFor(() => expect(render()).toMatchObject({ child: '新徽标' }))
+
+    fetchBrand.mockResolvedValueOnce(new Response(null, { status: 503 }))
+    brandChanged?.()
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce())
+    expect(render()).toMatchObject({ child: '新徽标' })
+
+    fetchBrand.mockResolvedValueOnce(json('https://example.invalid/badge.svg'))
+    brandChanged?.()
+    await vi.waitFor(() => expect(render()).toBeNull())
+
+    fetchBrand.mockResolvedValueOnce(json('衡变设计部'))
+    brandChanged?.()
+    await vi.waitFor(() => expect(render()).toMatchObject({ child: '衡变设计部' }))
+
+    fetchBrand.mockResolvedValueOnce(json(' '))
+    brandChanged?.()
+    await vi.waitFor(() => expect(render()).toBeNull())
+
+    fetchBrand.mockImplementationOnce(() => new Promise(() => {}))
+    brandChanged?.()
+    close?.()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(fetchBrand.mock.lastCall?.[1]?.signal?.aborted).toBe(true)
   })
 })

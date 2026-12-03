@@ -11,6 +11,7 @@ import { migrateWebProfile } from '../profile/profile-rename'
 import { initializeDesktopUpdateService } from '../desktop-service'
 import { appBundlePathFromExecutable, quarantineAppBundleLaunchAgents } from '../desktop-service/launch-agent-audit'
 import { DESKTOP_SCHEME, installDesktopProtocol } from '../desktop-protocol'
+import { installContextMenu } from '../context-menu'
 import { normalRelaunchArguments, relaunchArguments, shouldStartInSafeMode } from '../safe-mode'
 import { HIDE_SIDEBAR_MANAGEMENT_FLAG } from '../../shared/desktop-sidebar'
 import { HIDE_DEFAULT_DEEPSEEK_MODEL_SETTINGS_FLAG } from '../../shared/desktop-model-settings'
@@ -608,6 +609,7 @@ async function main(): Promise<void> {
     if (metadata.dshDesktopHideDefaultDeepSeekModelSettings === true) rendererArguments.push(HIDE_DEFAULT_DEEPSEEK_MODEL_SETTINGS_FLAG)
   }
   const window = createWindow(preload, importPage, splashPage, rendererArguments)
+  installContextMenu(window, () => menuLocale)
   desktopWindow = window
   let stopRecoveredHost = async (): Promise<void> => {}
   let releaseRecoveredPage = async (): Promise<void> => {}

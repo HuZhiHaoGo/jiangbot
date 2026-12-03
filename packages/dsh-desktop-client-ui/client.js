@@ -33,6 +33,45 @@ window.__ModuleLoader__.load({
       return React.createElement('span', null, '匠宝')
     }
 
+    function sidebarBrandBadgeText(config) {
+      const badge = typeof config?.badge === 'string' ? config.badge.trim() : ''
+      // The sidebar uses a text label. Image-valued Hero badges stay in the Hero.
+      return /^(?:data:image\/|https?:\/\/|\/)|<svg/i.test(badge) ? '' : badge
+    }
+
+    async function readSidebarBrandBadge(signal) {
+      const response = await fetch('/api/dsh-brand/config', { signal })
+      if (response.status === 404) return ''
+      if (!response.ok) throw new Error(`dsh-brand config request failed (${response.status})`)
+      return sidebarBrandBadgeText(await response.json())
+    }
+
+    function SidebarBrandBadge({ subscribe }) {
+      const [badge, setBadge] = React.useState(() => sidebarBrandBadgeText(window.__DSH_BRAND__))
+      React.useEffect(() => {
+        let request
+        const refresh = () => {
+          request?.abort()
+          request = new AbortController()
+          const { signal } = request
+          void readSidebarBrandBadge(signal).then(text => {
+            if (!signal.aborted) setBadge(text)
+          }).catch(error => {
+            // A missing plugin returns 404. Other failures keep the last badge.
+            if (!signal.aborted) console.warn('[dsh-desktop-client-ui] Could not read the sidebar brand badge', error)
+          })
+        }
+        const unsubscribe = subscribe(refresh)
+        refresh()
+        return () => {
+          unsubscribe()
+          request?.abort()
+        }
+      }, [subscribe])
+
+      return badge ? React.createElement('span', { 'data-dsh-sidebar-brand-badge': '', title: badge }, badge) : null
+    }
+
     function ConversationBrandMark(props) {
       return React.createElement(FishLogo, props)
     }
@@ -292,6 +331,24 @@ window.__ModuleLoader__.load({
         style.id = id
         style.textContent = `
           [data-dsh-sidebar-brand-identity] { display:none !important; }
+          [data-dsh-sidebar-wordmark] {
+            display:flex; align-items:center; gap:8px;
+            min-width:0; min-height:32px; padding:4px 12px; overflow:hidden;
+            color:var(--dsw-alias-label-primary);
+            white-space:nowrap;
+          }
+          [data-dsh-sidebar-wordmark-name] {
+            display:flex; min-width:0; overflow:hidden;
+            font-size:22px; font-weight:700; line-height:28px;
+          }
+          /* dsh-brand sizes the text span directly. Use the desktop name size in this seat. */
+          [data-dsh-sidebar-wordmark-name] .dsh-brand-nametext { font-size:inherit; }
+          [data-dsh-sidebar-brand-badge] {
+            box-sizing:border-box; min-width:0; padding:0 7px; overflow:hidden; text-overflow:ellipsis;
+            border:1px solid var(--dsw-alias-interactive-bg-hover); border-radius:999px;
+            background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-label-primary-bluish);
+            font-size:12px; font-weight:500; line-height:18px;
+          }
           /* Intranet Desktop: hide only the project/issue actions in these plugin headers.
              Verified against skills-manager 1.4.10 and archive-manager 1.3.6;
              keep the plugins' other links and controls available. */
@@ -405,6 +462,11 @@ window.__ModuleLoader__.load({
           })
         )
       )
+      // dsh-brand re-registers its Hero contribution after saving its config.
+      const subscribeToBrandChanges = callback => ctx.slots.subscribe('conversation.hero.brand.mark', callback)
+      ctx.slots.inject('sidebar.brand.badge', () => ctx.slots.register({
+        name: 'sidebar.brand.badge', inject: () => ({ subscribe: subscribeToBrandChanges })
+      }, SidebarBrandBadge))
       const safeHeroBrand = window.dshDesktop?.safeHeroBrand
       if (safeHeroBrand !== undefined) {
         ctx.slots.inject('conversation.hero.brand.content', () =>

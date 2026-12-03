@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron'
+import { desktopMenuMessages } from './shell/menu-messages'
 
 export interface ContextMenuState {
   isEditable: boolean
@@ -27,9 +28,7 @@ interface ContextMenuLabels {
   copyImage: string
   undo: string
   redo: string
-  cut: string
   copy: string
-  paste: string
   selectAll: string
 }
 
@@ -40,9 +39,7 @@ const labels: Record<'en' | 'zh', ContextMenuLabels> = {
     copyImage: 'Copy Image',
     undo: 'Undo',
     redo: 'Redo',
-    cut: 'Cut',
     copy: 'Copy',
-    paste: 'Paste',
     selectAll: 'Select All'
   },
   zh: {
@@ -51,9 +48,7 @@ const labels: Record<'en' | 'zh', ContextMenuLabels> = {
     copyImage: '复制图片',
     undo: '撤销',
     redo: '重做',
-    cut: '剪切',
     copy: '复制',
-    paste: '粘贴',
     selectAll: '全选'
   }
 }
@@ -78,6 +73,34 @@ function appendSection(
   if (section.length === 0) return
   if (template.length > 0) template.push({ type: 'separator' })
   template.push(...section)
+}
+
+function copyTextItem(label: string): MenuItemConstructorOptions {
+  return { label, role: 'copy', accelerator: 'CmdOrCtrl+C', registerAccelerator: false }
+}
+
+export function buildTextSelectionContextMenuTemplate(
+  selectionText: string,
+  locale: string
+): MenuItemConstructorOptions[] {
+  if (selectionText.trim() === '') return []
+  return [copyTextItem(desktopMenuMessages(locale).copyAction)]
+}
+
+export function buildTextEditingContextMenuTemplate(
+  { editFlags, selectionText }: Pick<ContextMenuState, 'editFlags' | 'selectionText'>,
+  locale: string
+): MenuItemConstructorOptions[] {
+  const text = desktopMenuMessages(locale)
+  return [
+    { label: text.cut, role: 'cut', enabled: editFlags.canCut, accelerator: 'CmdOrCtrl+X', registerAccelerator: false },
+    {
+      ...copyTextItem(text.copyAction),
+      enabled: editFlags.canCopy || selectionText.trim().length > 0
+    },
+    { label: text.paste, role: 'paste', enabled: editFlags.canPaste, accelerator: 'CmdOrCtrl+V', registerAccelerator: false },
+    { label: text.selectAll, role: 'selectAll', enabled: editFlags.canSelectAll, accelerator: 'CmdOrCtrl+A', registerAccelerator: false }
+  ]
 }
 
 export function buildContextMenuTemplate(
@@ -114,19 +137,14 @@ export function buildContextMenuTemplate(
   }
 
   if (state.isEditable) {
+    const editing = buildTextEditingContextMenuTemplate(state, locale)
     appendSection(template, [
       { label: text.undo, role: 'undo', enabled: state.editFlags.canUndo },
       { label: text.redo, role: 'redo', enabled: state.editFlags.canRedo },
       { type: 'separator' },
-      { label: text.cut, role: 'cut', enabled: state.editFlags.canCut },
-      {
-        label: text.copy,
-        role: 'copy',
-        enabled: state.editFlags.canCopy || hasSelection
-      },
-      { label: text.paste, role: 'paste', enabled: state.editFlags.canPaste },
+      ...editing.slice(0, -1),
       { type: 'separator' },
-      { label: text.selectAll, role: 'selectAll', enabled: state.editFlags.canSelectAll }
+      ...editing.slice(-1)
     ])
   } else {
     const contentItems: MenuItemConstructorOptions[] = []

@@ -1,23 +1,20 @@
-import { clipboard, Menu, shell, type BrowserWindow } from 'electron'
-import { buildContextMenuTemplate } from './context-menu-template'
+import { Menu, type BrowserWindow } from 'electron'
+import { buildTextEditingContextMenuTemplate, buildTextSelectionContextMenuTemplate } from './context-menu-template'
+import { HARNESS_APP_URL } from './shell/harness-restart'
 
 export function installContextMenu(
   window: BrowserWindow,
-  locale: () => 'en' | 'zh'
+  locale: () => string
 ): void {
-  window.webContents.on('context-menu', (_event, params) => {
-    const template = buildContextMenuTemplate(params, locale(), {
-      openLink: (url) => {
-        void shell.openExternal(url)
-      },
-      copyLink: (url) => clipboard.writeText(url),
-      copyImage: () => {
-        if (window.isDestroyed()) return
-        window.webContents.copyImageAt(params.x, params.y)
-      }
-    })
+  const contents = window.webContents
+  contents.on('context-menu', (_event, params) => {
+    if (window.isDestroyed()) return
+    const { frame } = params
+    if (frame === null || frame !== contents.mainFrame || !frame.url.startsWith(HARNESS_APP_URL)) return
 
-    if (template.length === 0 || window.isDestroyed()) return
-    Menu.buildFromTemplate(template).popup({ window })
+    const template = params.isEditable
+      ? buildTextEditingContextMenuTemplate(params, locale())
+      : buildTextSelectionContextMenuTemplate(params.selectionText, locale())
+    if (template.length > 0) Menu.buildFromTemplate(template).popup({ window })
   })
 }
