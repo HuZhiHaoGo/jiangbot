@@ -1,25 +1,15 @@
-# 匠宝 Windows 内网版的 SQL Server 用量上报
+# Windows 内网版 Token 用量上报切换
 
-上报功能由匠宝 Windows 正式包自带。Host 在正常 Profile 激活后订阅已锁定 Harness 的 `llm/stream`，采集实时返回的用量并通过 Host IPC 将有限字段交给 Electron 主进程。它不扫描历史日志，不保存或上传会话正文和提示词，不依赖 Token 用量市场插件。启动入口、Profile 包解析和客户端图均不变。Safe Mode、没有配置或数据库故障时，应用仍可运行。
+桌面端不再为 SQL Server 采集或写入模型用量。会话查询、模型返回的用量、会话统计和上下文仪表继续由 Harness 提供。升级不会修改 `hbcshdb.dbo.ModelTokenUsage` 的表结构或历史记录。
 
-后台按本机 Windows 用户名记工号，完整 Windows 身份记入 `WindowsLogin`。用统一的 SQL 登录向 `hbcshdb.dbo.ModelTokenUsage` 插入记录。普通、压缩、标题等辅助请求只要有真实 Token 数就计入员工总量。没有归属的请求保留空 `SessionId`。没有获得有效用量的请求不上报。
+## 构建与分发
 
-## 正式包构建
+`npm run package:win` 不再读取 `.build/token-usage-sql.private.cjs`。打包检查发现旧的 `resources/token-usage-sql.json` 或 `resources/write-token-usage.ps1` 时会中止，请使用干净的输出目录重新构建。旧包可能仍含共享凭据，不能与新包混合分发。
 
-打包机的连接信息保存在本地模块 `.build/token-usage-sql.private.cjs` 中，包含 `server`、`user` 和 `password` 三个字段。`.build` 已排除在 Git 之外。更换打包机时，由管理员把这份私有模块放到新打包机的同一位置。SQL Server 默认端口为 1433。
+## 切换与验收
 
-在打包机的 PowerShell 中直接运行：
+1. 使用新版本，在未安装上报插件时验证聊天、历史会话和用量展示，确认数据库没有来自本次请求的新记录。
+2. 需要集中记录时，在 Windows 普通 Profile 中自行安装并启用内网版 `jiangbot-model-token-usage` 插件，重启宿主。避免同时启用其他 SQL 上报插件。安全模式不加载该插件。
+3. 按工号、模型、请求类型和使用时间核对新记录。自动标题和压缩等辅助请求可能单独计入。离线补报可能延迟入库，按 `UsedAtUtc` 汇总。
 
-```powershell
-npm run package:win
-```
-
-正式包会自动读取本地模块，生成连接配置和 SQL 写入脚本。交付整个 `dist/win-unpacked` 目录，员工解压并启动 `JiangBot.exe` 即可。安装程序也包含同一份资源。缺少本地模块时，生成的正式包不启用 SQL 上报。其他打包命令不会读取这份模块。
-
-生产包对持有它的人可读，直接连接所需的共享密码也可从包中提取。只向内网目标员工分发，不把这一产物送入公开发布、更新源或公开构建缓存。连接使用加密和 `TrustServerCertificate=true`，客户端不验证服务器证书身份。
-
-## 写入和验收
-
-主进程最多保留 200 条待发送记录，每批最多 20 条。过期队列、进程退出和失败批次按约定允许漏报。单次尝试总计最多 45 秒，其中 SQL 连接最多 30 秒，单条命令最多 5 秒。临时错误最多重试一次，沿用原 `EventId`。表的 `UQ_ModelTokenUsage_EventId` 用于重复确认。写入使用参数化 SQL，失败阶段和 SQL 错误编号写入应用日志目录的 `token-usage-sql.log`，不记录凭据或数据库错误全文。
-
-在员工 Windows 账号下从解压目录启动，核对一次普通请求和一次标题或其它辅助请求的数据库记录，再验证断开数据库时聊天继续运行。部署时停用此前额外安装的 `0.4.15-intranet.2` SQL 上报插件，避免旧插件和内置功能同时向同一表写入。只做本地统计的插件可以继续使用。常规开发版和无配置的 Windows 包应保持不上报。
+插件仅能补报自己已暂存的事件。升级后到插件启用前的请求不会自动补录。

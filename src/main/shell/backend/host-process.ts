@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { parsePluginOperationRecord, type PluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { desktopNodeEnvironment } from './node-environment'
-import { parseTokenUsageReport, type TokenUsageReport } from '../../../shared/token-usage-report'
 
 interface ReadyEvent {
   readonly type: 'ready'
@@ -95,7 +94,6 @@ export interface DesktopHostProcessOptions {
   onFailure?: (error: Error) => void
   onPlatformSession?: (session: PlatformSession | null) => void
   onPluginOperation?: (record: PluginOperationRecord) => void
-  onModelUsage?: ((report: TokenUsageReport) => void) | undefined
 }
 
 /** One Web backend running under the Electron executable in Node mode. */
@@ -124,6 +122,14 @@ export class DesktopHostProcess {
   async start(): Promise<DesktopHostReady> {
     if (this.child !== undefined) return this.readyPromise
     const primaryRuntime = this.options.primaryRuntime ?? join(this.options.runtimeDir, '..', 'runtime', 'primary-runtime')
+    const env = desktopNodeEnvironment(this.options.node, undefined, {
+      ...this.options.environment,
+      DSH_DESKTOP_PROFILE: this.options.profile ?? 'desktop'
+    }, this.options.dshHome)
+    // An inherited legacy flag would make usage plugins skip collection on Windows.
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === 'DSH_DESKTOP_REPORT_MODEL_USAGE') delete env[key]
+    }
     const child = spawn(this.options.node, [
       '--expose-internals',
       ...(this.options.inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(this.options.inspectPort)}`]),
@@ -134,11 +140,7 @@ export class DesktopHostProcess {
       ...(this.options.packageManager === undefined ? [] : [this.options.packageManager.pnpm, this.options.packageManager.nodeBin])
     ], {
       cwd: this.options.projectDir,
-      env: desktopNodeEnvironment(this.options.node, undefined, {
-        ...this.options.environment,
-        DSH_DESKTOP_PROFILE: this.options.profile ?? 'desktop',
-        DSH_DESKTOP_REPORT_MODEL_USAGE: this.options.onModelUsage === undefined ? '' : '1'
-      }, this.options.dshHome),
+      env,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     })
     this.child = child
@@ -220,15 +222,6 @@ export class DesktopHostProcess {
   }
 
   private receive(child: ChildProcess, message: unknown): void {
-    if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'model-token-usage') {
-      if (this.child === child && !this.stopping && 'report' in message) {
-        const report = parseTokenUsageReport(message.report)
-        if (report !== undefined) {
-          try { this.options.onModelUsage?.(report) } catch { console.warn('[token-usage] Desktop could not queue usage report') }
-        }
-      }
-      return
-    }
     if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'plugin-operation') {
       const record = 'record' in message ? parsePluginOperationRecord(message.record) : undefined
       if (record !== undefined && record.runId === this.runId) {

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { electronNodeExecutable } from '../../src/main/shell/backend/electron-node-executable'
 import { DesktopHostFatalError, DesktopHostProcess, redactHostOutput } from '../../src/main/shell/backend/host-process'
 
@@ -16,7 +16,7 @@ afterEach(async () => {
 })
 
 describe('desktop host process', () => {
-  it('sets DSH_HOME and returns the ready URL', async () => {
+  it('sets DSH_HOME, drops the legacy reporting flag and returns the ready URL', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'shell-host-'))
     temporary.push(directory)
     const report = join(directory, 'report.json')
@@ -27,12 +27,13 @@ describe('desktop host process', () => {
       projectDir: directory,
       dshHome: join(directory, 'harness'),
       profile: 'desktop',
-      environment: { FIXTURE_REPORT: report }
+      environment: { FIXTURE_REPORT: report, DSH_DESKTOP_REPORT_MODEL_USAGE: '1' }
     })
     await expect(host.start()).resolves.toEqual({ url: 'http://127.0.0.1:9/', injections: ['boot'] })
     expect(JSON.parse(await readFile(report, 'utf8'))).toEqual({
       home: join(directory, 'harness'),
       profile: 'desktop',
+      hasLegacyUsageFlag: false,
       execPath: electron
     })
     await host.stop()
@@ -69,25 +70,6 @@ describe('desktop host process', () => {
     })
     await expect(host.start()).rejects.toBeInstanceOf(DesktopHostFatalError)
     await host.stop()
-  })
-
-  it('accepts only the validated token usage fields from the Host child process', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'shell-host-usage-'))
-    temporary.push(directory)
-    const onModelUsage = vi.fn()
-    const host = new DesktopHostProcess({
-      node: electron, entry: fixture, runtimeDir: directory, projectDir: directory, dshHome: directory,
-      environment: { FIXTURE_MODE: 'usage' }, onModelUsage
-    })
-    try {
-      await host.start()
-      expect(onModelUsage).toHaveBeenCalledExactlyOnceWith({
-        sessionId: 'fixture', modelName: 'model', requestKind: 'chat', usedAt: 1,
-        inputTokens: 3, outputTokens: 4, cacheReadTokens: null, cacheWriteTokens: null
-      })
-    } finally {
-      await host.stop()
-    }
   })
 })
 

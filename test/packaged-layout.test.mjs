@@ -78,6 +78,18 @@ it.each([['匠宝', packageJson.build, 'JiangBot'], ['匠宝 Dev', devConfig, 'J
   }
 )
 
+it.each(['token-usage-sql.json', 'write-token-usage.ps1'])(
+  'blocks Windows packaging when a previous build left %s in resources', async file => {
+    const afterPack = require('../scripts/release/after-pack.cjs')
+    const resources = join(root, 'resources')
+    await mkdir(resources)
+    await writeFile(join(resources, file), 'fixture')
+    await expect(afterPack({
+      appOutDir: root, electronPlatformName: 'win32', packager: { appInfo: { productFilename: 'JiangBot' } }
+    })).rejects.toThrow(`Unexpected legacy resource ${file}`)
+  }
+)
+
 it.each(['匠宝', '匠宝 Dev'])('finds the macOS Helper inside the %s app', product => {
   const packager = { appInfo: { productFilename: product } }
   expect(packagedLayout({ appOutDir: root, electronPlatformName: 'darwin', packager })).toEqual({
